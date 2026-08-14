@@ -41,6 +41,8 @@ interface FakeOptions {
   authorable?: boolean
   /** Whether the host can open a preset directory on a desktop. */
   hasDocument?: boolean
+  /** Whether this page may invoke that desktop action. */
+  local?: boolean
   /** Hold `remove` until this resolves, to observe the in-flight state. */
   holdRemove?: Promise<void>
 }
@@ -149,6 +151,7 @@ function harness(options: FakeOptions = {}) {
   const controller = new AgentPresetSectionController(
     fakeApi(presets, defaultId, { ...options, calls: options.calls ?? calls }),
     () => { rosterChanges += 1 },
+    options.local ?? true,
   )
   return { controller, presets, defaultId, calls, rosterChanges: () => rosterChanges }
 }
@@ -370,6 +373,18 @@ describe('submitting a copy', () => {
 
     expect(calls.find(call => call.method === 'copy')?.payload)
       .toEqual({ from: 'standard', agentPreset: 'my-copy' })
+  })
+
+  it('does not drive the Host desktop after an authenticated public copy', async () => {
+    const { controller, calls } = harness({ local: false })
+    await controller.load()
+    controller.beginCopy('standard')
+    controller.setCopyId('my-copy')
+
+    await controller.confirmCopy()
+
+    expect(calls.some(call => call.method === 'copy')).toBe(true)
+    expect(calls.some(call => call.method === 'openDocument')).toBe(false)
   })
 
   it('reveals the new directory as text where the host has no desktop', async () => {

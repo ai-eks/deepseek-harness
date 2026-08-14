@@ -4,7 +4,7 @@
 # interaction a Playwright page cannot drive, so the resolved backend would
 # otherwise decide whether the smoke passes. The disable+insert pair mirrors
 # apps/web/tests/scaffold.ts.
-- id: directory-picker
+- id: directory-picker-auto
   disabled: true
 - insert:
     - id: directory-picker-browse

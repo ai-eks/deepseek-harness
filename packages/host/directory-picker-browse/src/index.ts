@@ -15,10 +15,10 @@ import { basename, dirname, join, posix, resolve, win32 } from 'node:path'
 import type { Context } from '@deepseek-ai/cordis'
 import z from '@deepseek-ai/schemastery'
 import {
-  DirectoryPicker, DirectoryPickerError,
+  DirectoryPickerError,
 } from '@deepseek-ai/dsh-host-directory-picker'
 import type {
-  DirectoryEntry, DirectoryListing, DirectoryPickerCapability,
+  DirectoryEntry, DirectoryListing, DirectoryPickerBrowseCapability,
 } from '@deepseek-ai/dsh-host-directory-picker'
 
 /**
@@ -179,40 +179,28 @@ async function directoryRow(
 
 /** Validated plugin configuration. */
 export interface Config {
-  /** Complete-result bound of one listing level; see {@link BrowseDirectoryPicker.Config}. */
+  /** Complete-result bound of one listing level. */
   maxEntries: number
 }
 
-/** The `ctx.directoryPicker` browse implementation (stable capability object per service life). */
-export default class BrowseDirectoryPicker extends DirectoryPicker {
-  /**
-   * `maxEntries` bounds the complete listing level a single `list` call may
-   * materialize and put on the wire: at most this many child-directory rows
-   * (hidden rows included), with `truncated` flagging a cut level. The
-   * default follows GitHub's web UI, which truncates directory listings at
-   * 1,000 entries.
-   */
-  static Config: z<Config> = z.object({
-    maxEntries: z.natural().min(1).default(1000),
-  })
+/** Validated browse-provider configuration. */
+export const Config: z<Config> = z.object({
+  maxEntries: z.natural().min(1).default(1000),
+})
 
-  private readonly browseCapability: DirectoryPickerCapability = {
+/** Browse provider implementation behind the registered stable capability. */
+export class BrowseDirectoryPicker {
+  /** Stable capability registered with the directory-picker service. */
+  readonly capability: DirectoryPickerBrowseCapability = {
     kind: 'browse',
     list: (path, signal) => this.list(path, signal),
     createDirectory: (path, name) => this.createDirectory(path, name),
   }
 
-  constructor(ctx: Context, private readonly config: Config) {
-    super(ctx)
-  }
-
   /**
-   * The browse interaction capability.
-   * @returns the stable `browse` capability object.
+   * @param config - listing bound.
    */
-  capability(): DirectoryPickerCapability {
-    return this.browseCapability
-  }
+  constructor(private readonly config: Config) {}
 
   private async list(path?: string, signal?: AbortSignal): Promise<DirectoryListing> {
     const home = homedir()
@@ -321,4 +309,17 @@ export default class BrowseDirectoryPicker extends DirectoryPicker {
       throw new DirectoryPickerError('directory-create-failed', target, `cannot create ${target}: ${messageOf(error)}`)
     }
   }
+}
+
+/** Required service: the directory-picker capability registry. */
+export const inject = ['directoryPicker']
+
+/**
+ * Register the stable browse capability for this provider fiber.
+ * @param ctx - plugin context carrying the directory-picker registry.
+ * @param config - validated browse-provider configuration.
+ */
+export function apply(ctx: Context, config: Config): void {
+  const provider = new BrowseDirectoryPicker(config)
+  ctx.effect(() => ctx.directoryPicker.register(provider.capability), 'directory-picker-browse: capability')
 }

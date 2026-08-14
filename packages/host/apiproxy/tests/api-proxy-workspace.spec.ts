@@ -11,7 +11,7 @@ import Storage from '@deepseek-ai/dsh-storage'
 import { DomainFacility } from '@deepseek-ai/dsh-storage-domain'
 import UserQuestionService from '@deepseek-ai/dsh-user-questions'
 import { DirectoryPickerError } from '@deepseek-ai/dsh-host-directory-picker'
-import type { DirectoryPickerCapability } from '@deepseek-ai/dsh-host-directory-picker'
+import type { DirectoryPickerCapability, DirectoryPickerCapabilityKind } from '@deepseek-ai/dsh-host-directory-picker'
 import WorkspaceRegistry from '@deepseek-ai/dsh-workspace'
 import type { HostFrame, WorkspaceId } from '@deepseek-ai/dsh-host-apiproxy/api'
 import type { RpcRequest, RpcResponse } from '@deepseek-ai/dsh-host-apiproxy/api/rpc'
@@ -60,7 +60,7 @@ function stubAgent(session: Session): Agent {
 /** Compose the API over real Session, Agent, Storage, Domain, and Workspace services. */
 async function harness(
   root = realpathSync.native(mkdtempSync(join(tmpdir(), 'dsh-apiproxy-workspace-'))),
-  picker: DirectoryPickerCapability = { kind: 'native', pick: async () => null },
+  capabilities: DirectoryPickerCapability[] = [{ kind: 'native', pick: async () => null }],
   extras: {
     openPath?: (path: string, signal: AbortSignal) => Promise<void>
     canOpenPath?: () => boolean
@@ -99,9 +99,11 @@ async function harness(
     },
   }
   ctx.agents.setFactory(factory)
-  // Structural picker fake: the gateway only reads capability(); a stable
-  // object per harness mirrors the seam's stability contract.
-  ctx.provide('directoryPicker', { capability: () => picker } as never)
+  const byKind = new Map(capabilities.map(capability => [capability.kind, capability]))
+  ctx.provide('directoryPicker', {
+    capability: (kind: DirectoryPickerCapabilityKind) => byKind.get(kind),
+    kinds: () => [...byKind.keys()].sort(),
+  } as never)
   const api = createApiProxy(ctx, {
     defaultModelSelection: () => ({ provider: 'test', model: 'test-model' }),
     cwd: root,
@@ -120,22 +122,22 @@ function stageDir(root: string, name: string): string {
 
 describe('host.pickDirectory', () => {
   it('returns a selected path or explicit cancellation from the native capability', async () => {
-    const selected = await harness(undefined, { kind: 'native', pick: async () => '/tmp/project' })
+    const selected = await harness(undefined, [{ kind: 'native', pick: async () => '/tmp/project' }])
     expect((await selected.api.host.pickDirectory(request({}), new AbortController().signal)).result)
       .toEqual({ ok: true, value: { path: '/tmp/project' } })
 
-    const cancelled = await harness(undefined, { kind: 'native', pick: async () => null })
+    const cancelled = await harness(undefined, [{ kind: 'native', pick: async () => null }])
     expect((await cancelled.api.host.pickDirectory(request({}), new AbortController().signal)).result)
       .toEqual({ ok: true, value: { path: null } })
   })
 
   it('propagates abort into the native capability as a cancelled RPC error', async () => {
-    const { api } = await harness(undefined, {
+    const { api } = await harness(undefined, [{
       kind: 'native',
       pick: signal => new Promise((_resolve, reject) => {
         signal.addEventListener('abort', () => { reject(new Error('aborted')) }, { once: true })
       }),
-    })
+    }])
     const abort = new AbortController()
     const pending = api.host.pickDirectory(request({}), abort.signal)
     abort.abort()
@@ -143,17 +145,17 @@ describe('host.pickDirectory', () => {
   })
 
   it('folds a non-abort native-chooser failure into an internal error', async () => {
-    const { api } = await harness(undefined, { kind: 'native', pick: async () => { throw new Error('no chooser installed') } })
+    const { api } = await harness(undefined, [{ kind: 'native', pick: async () => { throw new Error('no chooser installed') } }])
     const response = await api.host.pickDirectory(request({}), new AbortController().signal)
     expect(response.result).toMatchObject({ ok: false, error: { code: 'internal' } })
   })
 
   it('refuses the native RPC under a browse composition', async () => {
-    const { api } = await harness(undefined, BROWSE_STUB)
+    const { api } = await harness(undefined, [BROWSE_STUB])
     const response = await api.host.pickDirectory(request({}), new AbortController().signal)
     expect(response.result).toMatchObject({
       ok: false,
-      error: { code: 'directory-picker-unavailable', details: { capability: 'browse' } },
+      error: { code: 'directory-picker-unavailable', details: { capability: 'native' } },
     })
   })
 })
@@ -181,7 +183,7 @@ const BROWSE_STUB: DirectoryPickerCapability = {
 
 describe('host.listDirectory / host.createDirectory', () => {
   it('serves listings and creation through the browse capability, defaulting to home', async () => {
-    const { api } = await harness(undefined, BROWSE_STUB)
+    const { api } = await harness(undefined, [BROWSE_STUB])
     const home = await api.host.listDirectory(request({}), new AbortController().signal)
     expect(home.result).toMatchObject({ ok: true, value: { path: '/home/user', home: '/home/user' } })
     const listed = await api.host.listDirectory(request({ path: '/home/user/projects' }), new AbortController().signal)
@@ -191,7 +193,7 @@ describe('host.listDirectory / host.createDirectory', () => {
   })
 
   it('maps typed picker failures onto the wire error codes and folds unknown throws to internal', async () => {
-    const { api } = await harness(undefined, BROWSE_STUB)
+    const { api } = await harness(undefined, [BROWSE_STUB])
     expect((await api.host.listDirectory(request({ path: '/denied' }), new AbortController().signal)).result).toMatchObject({
       ok: false, error: { code: 'directory-unreadable', details: { path: '/denied' } },
     })
@@ -204,13 +206,13 @@ describe('host.listDirectory / host.createDirectory', () => {
   })
 
   it('reports an aborted listing as cancelled, like the other signal-following RPCs', async () => {
-    const { api } = await harness(undefined, {
+    const { api } = await harness(undefined, [{
       kind: 'browse',
       list: (_path, signal) => new Promise((_resolve, reject) => {
         signal?.addEventListener('abort', () => { reject(new Error('scan aborted')) }, { once: true })
       }),
       createDirectory: async () => '/never',
-    })
+    }])
     const abort = new AbortController()
     const pending = api.host.listDirectory(request({}), abort.signal)
     abort.abort()
@@ -220,10 +222,10 @@ describe('host.listDirectory / host.createDirectory', () => {
   it('refuses the browse RPCs under a native composition', async () => {
     const { api } = await harness()
     expect((await api.host.listDirectory(request({}), new AbortController().signal)).result).toMatchObject({
-      ok: false, error: { code: 'directory-picker-unavailable', details: { capability: 'native' } },
+      ok: false, error: { code: 'directory-picker-unavailable', details: { capability: 'browse' } },
     })
     expect((await api.host.createDirectory(request({ path: '/x', name: 'y' }))).result).toMatchObject({
-      ok: false, error: { code: 'directory-picker-unavailable', details: { capability: 'native' } },
+      ok: false, error: { code: 'directory-picker-unavailable', details: { capability: 'browse' } },
     })
   })
 })

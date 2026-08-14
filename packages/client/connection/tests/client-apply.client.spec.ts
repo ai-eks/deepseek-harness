@@ -12,6 +12,7 @@ import { WebApiClient } from '../src/client/web-api-client.ts'
 
 type Win = { location?: { hostname: string; search: string; origin?: string } }
 type WebSocketGlobal = { WebSocket?: typeof WebSocket }
+type AccessGlobal = { __DSH_WEB_ACCESS__?: unknown }
 
 const originalWebSocket = globalThis.WebSocket
 const sockets: FakeWebSocket[] = []
@@ -49,12 +50,14 @@ class FakeWebSocket extends EventTarget {
 
 afterEach(() => {
   delete (globalThis as Win).location
+  delete (globalThis as AccessGlobal).__DSH_WEB_ACCESS__
   sockets.length = 0
   if (originalWebSocket === undefined) delete (globalThis as WebSocketGlobal).WebSocket
   else globalThis.WebSocket = originalWebSocket
 })
 
-async function mount(): Promise<ConnectionHandle> {
+async function mount(access: 'local' | 'authenticated' | 'remote' = 'local'): Promise<ConnectionHandle> {
+  ;(globalThis as AccessGlobal).__DSH_WEB_ACCESS__ = access
   const ctx = new Context()
   await ctx.plugin({ apply, inject: [] })
   const handle = ctx.get('connection') as ConnectionHandle | undefined
@@ -67,6 +70,8 @@ describe('connection client apply', () => {
     ;(globalThis as Win).location = { hostname: 'localhost', search: '' }
     const handle = await mount()
     expect(handle.api).toBeInstanceOf(WebApiClient)
+    expect(handle.access).toBe('local')
+    expect(handle.canManageHost).toBe(true)
     expect(handle.isLoopback).toBe(true)
   })
 
@@ -79,9 +84,22 @@ describe('connection client apply', () => {
     expect(handle.isLoopback).toBe(true)
   })
 
-  it('reports non-loopback page authority through the connection handle', async () => {
+  it('uses the server-authored access instead of inferring authority from the public hostname', async () => {
     ;(globalThis as Win).location = { hostname: '192.0.2.20', search: '' }
-    expect((await mount()).isLoopback).toBe(false)
+    const authenticated = await mount('authenticated')
+    expect(authenticated.access).toBe('authenticated')
+    expect(authenticated.canManageHost).toBe(true)
+    expect(authenticated.isLoopback).toBe(false)
+    const remote = await mount('remote')
+    expect(remote.canManageHost).toBe(false)
+    expect(remote.isLoopback).toBe(false)
+  })
+
+  it('fails loud when a browser page has no valid Host access projection', async () => {
+    ;(globalThis as Win).location = { hostname: 'localhost', search: '' }
+    const ctx = new Context()
+    const fiber = ctx.plugin({ apply, inject: [] })
+    await expect(fiber).rejects.toThrow(/__DSH_WEB_ACCESS__ is missing or invalid/)
   })
 
   it('start() hands out one loop, rejects a second consumer, and stop() aborts the streams', async () => {

@@ -1,20 +1,16 @@
 /**
  * Adaptive chooser of the directory-picker seam: resolves the host's
  * situation once at boot (bind host, SSH launch, display session, Linux
- * chooser binary) and mounts the matching interaction — `native` or `browse`
- * — as real Loader entries in the in-memory root tree. Each interaction is a
- * pair: the Host backend serving the seam capability and the client surface
- * occupying ui-workspace's directory-flow holes. Both arrive as ordinary
- * entries, so the surface is discovered exactly as a config-row's would be
- * and one resolved choice still swaps both faces; pinning an interaction
- * remains composing that pair directly instead of this row.
+ * chooser binary), always mounts the browse interaction, and additionally
+ * mounts native when the host can display it. Each interaction is a Host
+ * capability provider plus a client renderer provider; the adaptive client
+ * surface owns the slots and selects per page access.
  * @module @deepseek-ai/dsh-host-directory-picker-auto
  */
 
 import type { Context } from '@deepseek-ai/cordis'
-// Empty type imports carry the `loader` and `webServer` Context merges for the reads below.
+// Empty type import carries the `loader` Context merge for the reads below.
 import type {} from '@deepseek-ai/cordis-plugin-loader'
-import type {} from '@deepseek-ai/dsh-host-webserver'
 import { canExecute, hasLinuxChooserBinary } from './probe.ts'
 import type { DirectoryPickerBackendKind } from './resolve.ts'
 import { resolveDirectoryPickerBackend } from './resolve.ts'
@@ -25,8 +21,8 @@ export { resolveDirectoryPickerBackend } from './resolve.ts'
 
 /** Cordis plugin name. */
 export const name = 'directory-picker-auto'
-/** Required services: the effective bind host (`webServer`) and the entry tree the backend mounts into (`loader`). */
-export const inject = ['webServer', 'loader']
+/** Required service: the entry tree the provider pairs mount into. */
+export const inject = ['loader']
 
 /**
  * Host backend package per resolved kind — fixed composition vocabulary, not a
@@ -53,19 +49,20 @@ export const SURFACE_PACKAGES: Record<DirectoryPickerBackendKind, string> = {
 }
 
 /**
- * Resolve the interaction from one boot-time sample and mount its backend and
- * surface as Loader entries; the effect's disposer removes both entries and
+ * Resolve native viability from one boot-time sample and mount browse plus
+ * the viable provider pairs as Loader entries; the effect's disposer removes all entries and
  * joins their fibers' teardown, so unloading this plugin returns only after
  * both faces of the mounted interaction (and their dependents) quiesced.
- * @param ctx - cordis context carrying the injected `webServer` and `loader`.
+ * @param ctx - cordis context carrying the injected `loader`.
+ * @returns after the provider entries are active.
  */
 export async function apply(ctx: Context): Promise<void> {
   const backend = resolveDirectoryPickerBackend({
-    bindHost: ctx.webServer.host,
     platform: process.platform,
     env: process.env,
     linuxChooser: hasLinuxChooserBinary(process.env.PATH, canExecute),
   })
+  const kinds: DirectoryPickerBackendKind[] = backend === 'native' ? ['browse', 'native'] : ['browse']
   await ctx.effect(async () => {
     // Root-tree create: the Loader root is in-memory (write() is a no-op), so
     // the mounted rows can never be persisted back into a config file. The
@@ -83,8 +80,10 @@ export async function apply(ctx: Context): Promise<void> {
       }
     }
     try {
-      for (const name of [BACKEND_PACKAGES[backend], SURFACE_PACKAGES[backend]]) {
-        ids.push(await ctx.loader.create({ name }))
+      for (const kind of kinds) {
+        for (const name of [BACKEND_PACKAGES[kind], SURFACE_PACKAGES[kind]]) {
+          ids.push(await ctx.loader.create({ name }))
+        }
       }
     } catch (cause) {
       // Setup owns the entries it created until it returns the disposer: leaving

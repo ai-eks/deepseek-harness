@@ -40,7 +40,7 @@ const READY: AgentPresetSectionState = {
  */
 function renderSection(
   state: Partial<AgentPresetSectionState> = {},
-  options: { creator?: boolean } = {},
+  options: { creator?: boolean; location?: boolean } = {},
 ) {
   const store = createSnapshotStore<AgentPresetSectionState>({ ...READY, ...state })
   const actions = {
@@ -62,6 +62,7 @@ function renderSection(
   }
   const props = {
     ...actions,
+    ...options.location === false ? { openLocation: undefined } : {},
     useAgentPresetSection: bindSnapshotSelector(store),
     t: (key: keyof typeof en) => en[key],
   } as unknown as AgentPresetSectionProps
@@ -155,6 +156,12 @@ describe('the preset list', () => {
     const mine = rowFor('mine')
     expect(within(mine).getByRole('button', { name: `${en.openLocation}: mine` })).toBeTruthy()
     expect(within(mine).queryByRole('button', { name: `${en.view}: mine` })).toBeNull()
+  })
+
+  it('withholds the custom-preset location action without local desktop access', () => {
+    renderSection({}, { location: false })
+
+    expect(within(rowFor('mine')).queryByRole('button', { name: `${en.openLocation}: mine` })).toBeNull()
   })
 
   it('offers Delete only for a locally authored preset', () => {

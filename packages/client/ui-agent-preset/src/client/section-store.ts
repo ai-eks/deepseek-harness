@@ -143,6 +143,8 @@ export class AgentPresetSectionController {
      * offer now exists.
      */
     private readonly rosterChanged: () => void = () => {},
+    /** Whether this page may invoke the Host desktop document action. */
+    private readonly canOpenLocation = true,
   ) {}
 
   private set(patch: Partial<AgentPresetSectionState>): void {
@@ -270,7 +272,7 @@ export class AgentPresetSectionController {
       this.rosterChanged()
       // A preset is its files from here on (the dialog collected nothing
       // else), so landing in them is the completion, not a follow-up.
-      await this.openLocation(draft.id)
+      if (this.canOpenLocation) await this.openLocation(draft.id)
     } catch (error) {
       this.patchCopy({ saving: false, error: messageOf(error) })
     }

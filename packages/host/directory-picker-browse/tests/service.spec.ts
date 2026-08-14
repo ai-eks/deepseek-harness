@@ -5,9 +5,10 @@ import { homedir, tmpdir } from 'node:os'
 import { basename, join } from 'node:path'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { Context } from '@deepseek-ai/cordis'
-import { DirectoryPickerError } from '@deepseek-ai/dsh-host-directory-picker'
+import { DirectoryPicker, DirectoryPickerError } from '@deepseek-ai/dsh-host-directory-picker'
 import type { DirectoryPickerBrowseCapability } from '@deepseek-ai/dsh-host-directory-picker'
-import BrowseDirectoryPicker, { boundedInsert, fullyQualified, raceAbort } from '../src/index.ts'
+import * as BrowseDirectoryPicker from '../src/index.ts'
+import { boundedInsert, fullyQualified, raceAbort } from '../src/index.ts'
 import type { ListingCandidate } from '../src/index.ts'
 
 let root: string
@@ -31,10 +32,11 @@ beforeAll(async () => {
   }
 
   const ctx = new Context()
+  await ctx.plugin(DirectoryPicker).await()
   const fiber = ctx.plugin(BrowseDirectoryPicker)
   await fiber.await()
-  const picked = ctx.get('directoryPicker')!.capability()
-  if (picked.kind !== 'browse') throw new Error('browse backend must advertise the browse capability')
+  const picked = ctx.get('directoryPicker')!.capability('browse')
+  if (picked === undefined) throw new Error('browse backend must advertise the browse capability')
   capability = picked
   dispose = () => fiber.dispose()
 })
@@ -59,10 +61,11 @@ describe('BrowseDirectoryPicker', () => {
 
   it('cuts a level at maxEntries keeping the name-sorted head, and flags the cut', async () => {
     const ctx = new Context()
+    await ctx.plugin(DirectoryPicker).await()
     const fiber = ctx.plugin(BrowseDirectoryPicker, { maxEntries: 1 })
     await fiber.await()
-    const bounded = ctx.get('directoryPicker')!.capability()
-    if (bounded.kind !== 'browse') throw new Error('browse backend must advertise the browse capability')
+    const bounded = ctx.get('directoryPicker')!.capability('browse')
+    if (bounded === undefined) throw new Error('browse backend must advertise the browse capability')
     try {
       const cut = await bounded.list(root)
       expect(cut.entries.map(entry => entry.name)).toEqual(['.hidden-dir'])

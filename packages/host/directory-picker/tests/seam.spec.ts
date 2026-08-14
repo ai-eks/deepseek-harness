@@ -5,21 +5,33 @@ import { Context } from '@deepseek-ai/cordis'
 import { DirectoryPicker, DirectoryPickerError } from '../src/index.ts'
 import type { DirectoryPickerCapability } from '../src/index.ts'
 
-/** Minimal concrete backend: all a subclass owes the abstract class is capability(). */
-class StubPicker extends DirectoryPicker {
-  private readonly stub: DirectoryPickerCapability = { kind: 'native', pick: async () => null }
-  capability(): DirectoryPickerCapability {
-    return this.stub
-  }
-}
-
 describe('DirectoryPicker seam', () => {
-  it('registers a subclass as ctx.directoryPicker and leaves with its fiber', async () => {
+  it('registers independent kinds, rejects duplicate ownership, and disposes symmetrically', async () => {
     const ctx = new Context()
-    const fiber = ctx.plugin(StubPicker)
+    const fiber = ctx.plugin(DirectoryPicker)
     await fiber.await()
-    expect(ctx.get('directoryPicker')).toBeInstanceOf(StubPicker)
-    expect(ctx.get('directoryPicker')!.capability().kind).toBe('native')
+    const picker = ctx.get('directoryPicker')!
+    const native: DirectoryPickerCapability = { kind: 'native', pick: async () => null }
+    const browse: DirectoryPickerCapability = {
+      kind: 'browse',
+      list: async () => ({ path: '/', home: '/', crumbs: [], entries: [], truncated: false }),
+      createDirectory: async () => '/created',
+    }
+    const removeNative = picker.register(native)
+    const removeBrowse = picker.register(browse)
+    expect(picker.capability('native')).toBe(native)
+    expect(picker.capability('browse')).toBe(browse)
+    expect(picker.kinds()).toEqual(['browse', 'native'])
+    expect(() => picker.register(native)).toThrow(/already registered/)
+    removeNative()
+    expect(picker.capability('native')).toBeUndefined()
+    const replacement: DirectoryPickerCapability = { kind: 'native', pick: async () => '/replacement' }
+    const removeReplacement = picker.register(replacement)
+    removeNative()
+    expect(picker.capability('native')).toBe(replacement)
+    removeReplacement()
+    removeBrowse()
+    expect(picker.kinds()).toEqual([])
     await fiber.dispose()
     expect(ctx.get('directoryPicker')).toBeUndefined()
   })

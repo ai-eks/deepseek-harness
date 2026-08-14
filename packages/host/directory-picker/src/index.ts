@@ -1,13 +1,13 @@
 /**
  * Service Definition for the `ctx.directoryPicker` capability seam: how the web-GUI host lets an operator
  * select a workspace directory. Backends differ in interaction shape, not
- * just mechanism, so the service exposes a discriminated capability instead
+ * just mechanism, so the service registers discriminated capabilities instead
  * of one method set: a `native` backend opens one OS chooser on the
  * host's display, while a `browse` backend serves listing/creation primitives
  * for an in-app browser (and thereby works for remote clients no OS dialog
- * can reach). Consumers switch on `capability().kind`; the union is
- * merge-extensible, and the documented default for an unknown kind is to
- * hide the picking affordance rather than fail.
+ * can reach). Consumers request the exact kind they implement; different
+ * kinds may coexist, and duplicate ownership of one kind fails at
+ * registration. The capability map is merge-extensible.
  * @module @deepseek-ai/dsh-host-directory-picker
  */
 
@@ -99,6 +99,9 @@ export interface DirectoryPickerCapabilities {
 /** Union of interaction shapes a backend can provide, derived from the merge-extensible {@link DirectoryPickerCapabilities} map. */
 export type DirectoryPickerCapability = DirectoryPickerCapabilities[keyof DirectoryPickerCapabilities]
 
+/** Registered capability discriminator. */
+export type DirectoryPickerCapabilityKind = keyof DirectoryPickerCapabilities
+
 /** Closed failure vocabulary of the browse primitives (mirrored onto the wire by consumers). */
 export type DirectoryPickerErrorCode = 'directory-unreadable' | 'directory-exists' | 'directory-create-failed'
 
@@ -122,22 +125,51 @@ declare module '@deepseek-ai/cordis' {
 }
 
 /**
- * Abstract directory-picking service. Subclass, implement `capability()`, and
- * load the subclass as a plugin — it registers as `ctx.directoryPicker` (one
- * implementation per context; loading a second throws, cordis' standard
- * duplicate-service behavior). The capability object must be stable for the
- * service lifetime: consumers may capture it across calls.
+ * Directory-picking capability registry. Providers contribute one stable
+ * capability object per kind and own the returned disposer through an effect.
  */
-export abstract class DirectoryPicker extends Service {
+export class DirectoryPicker extends Service {
+  private readonly capabilities = new Map<DirectoryPickerCapabilityKind, DirectoryPickerCapability>()
+
+  /**
+   * Provide the registry service.
+   * @param ctx - owning plugin context.
+   */
   constructor(ctx: Context) {
     super(ctx, 'directoryPicker')
   }
 
   /**
-   * The backend's interaction capability.
-   * @returns the discriminated capability consumers switch on.
+   * Register one interaction kind. A duplicate kind is a composition error.
+   * @param capability - stable provider capability.
+   * @returns disposer removing exactly this registration.
    */
-  abstract capability(): DirectoryPickerCapability
+  register(capability: DirectoryPickerCapability): () => void {
+    if (this.capabilities.has(capability.kind)) {
+      throw new Error(`directory-picker: capability "${capability.kind}" already registered`)
+    }
+    this.capabilities.set(capability.kind, capability)
+    return () => {
+      if (this.capabilities.get(capability.kind) === capability) this.capabilities.delete(capability.kind)
+    }
+  }
+
+  /**
+   * Resolve one interaction kind.
+   * @param kind - requested capability discriminator.
+   * @returns the stable capability, or undefined when no provider registered it.
+   */
+  capability<K extends DirectoryPickerCapabilityKind>(kind: K): DirectoryPickerCapabilities[K] | undefined {
+    return this.capabilities.get(kind) as DirectoryPickerCapabilities[K] | undefined
+  }
+
+  /**
+   * List the currently registered kinds for diagnostics.
+   * @returns kinds in lexical order; registration order carries no semantics.
+   */
+  kinds(): DirectoryPickerCapabilityKind[] {
+    return [...this.capabilities.keys()].sort()
+  }
 }
 
 export default DirectoryPicker

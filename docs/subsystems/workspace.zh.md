@@ -2,9 +2,9 @@
 
 [English](workspace.md) | 中文
 
-工作区（workspace）是用户工作目录的持久记录：一个建立在规范路径之上的稳定 id、一个显示标题，以及归属于它的会话的有序账本。该子系统是单个包（package）（[dsh-workspace](../../packages/workspace/workspace)，`ctx.workspaceRegistry`）——一项宿主侧可选能力，不属于 agent loop（智能体循环）主干，并且对模型不可见（没有工具、没有提示词文本、没有会话事件）。它通过[存储领域数据形式](storage.md)存储自己的记录，并对照 [`SessionHeader.cwd`](persistence.md#sessionheader--metadata-beside-the-log) 校验会话成员资格，因此 `storageDomain` 与 `sessionPersistence` 是必需的启动依赖：持久化这一依赖不可用时，插件保持 pending，而不是把这种不可用误当作空历史。设计记录：[领域 KV 存储 Agent Note（agent 决策记录）](../../.agents/notes/proposed/architecture/2026-07-24-domain-kv-storage-and-workspace.md)；引导与 GUI 顺序：[Workspace UI 产品流程 Agent Note](../../.agents/notes/implemented/feature/2026-07-25-workspace-ui-product-flow.md)。
+工作区（workspace）是用户工作目录的持久记录：一个建立在规范路径之上的稳定 id、一个显示标题，以及归属于它的会话有序账本。[dsh-workspace](../../packages/workspace/workspace) 提供可选的 Host 注册表 `ctx.workspaceRegistry`；它位于 agent loop（智能体循环）主干之外，对模型不可见（没有工具、提示词文本或会话事件）。它通过[存储领域数据形式](storage.md)存储记录，并对照 [`SessionHeader.cwd`](persistence.md#sessionheader--metadata-beside-the-log) 校验成员资格，因此 `storageDomain` 与 `sessionPersistence` 是必需的启动依赖。本页同时收录 Host 目录选择 seam，因为其输出直接进入 workspace 创建。设计记录：[领域 KV 存储](../../.agents/notes/proposed/architecture/2026-07-24-domain-kv-storage-and-workspace.md)、[Workspace UI 流程](../../.agents/notes/implemented/feature/2026-07-25-workspace-ui-product-flow.md)与[目录选择能力](../../.agents/notes/implemented/architecture/2026-07-28-directory-picker-capability-seam.md)。
 
-源码：[`packages/workspace/workspace/src/types.ts`](../../packages/workspace/workspace/src/types.ts)
+源码：[`packages/workspace/workspace/src/types.ts`](../../packages/workspace/workspace/src/types.ts)、[`packages/host/directory-picker/src/index.ts`](../../packages/host/directory-picker/src/index.ts)
 
 ## 标识
 
@@ -125,6 +125,32 @@ interface Workspace {
 
 [dsh-host-apiproxy](../../packages/host/apiproxy) 是产品消费方：它经 `ctx.workspaceRegistry` 向 GUI 客户端提供工作区的 CRUD，并执行上文「先建会话再 attach」的流程。[dsh-agent-instructions](../../packages/context/agent-instructions) 尽管名字如此，却**不是**消费方：它在 agent 自己的 cwd 下发现 AGENTS.md 风格的指令文件，从不触碰 `ctx.workspaceRegistry`——两者共用的这个词指的是用户的工作目录，而非本注册表的实体。
 
+## 目录选择能力注册表
+
+```ts type-equiv
+/**
+ * Merge-extensible registry of interaction shapes keyed by capability kind: a
+ * new backend declaration-merges its shape here (the entry's `kind` literal
+ * must equal its key) instead of editing this package.
+ */
+interface DirectoryPickerCapabilities {
+  native: DirectoryPickerNativeCapability
+  browse: DirectoryPickerBrowseCapability
+}
+```
+
+```ts type-equiv
+/** Union of interaction shapes a backend can provide, derived from the merge-extensible {@link DirectoryPickerCapabilities} map. */
+type DirectoryPickerCapability = DirectoryPickerCapabilities[keyof DirectoryPickerCapabilities]
+```
+
+```ts type-equiv
+/** Registered capability discriminator. */
+type DirectoryPickerCapabilityKind = keyof DirectoryPickerCapabilities
+```
+
+`DirectoryPicker`（`ctx.directoryPicker`）按 kind 保存一份稳定能力。Provider 持有 `register(capability)` 返回的 disposer；同一 kind 重复归属属于组合错误，而 `native` 与 `browse` 可以共存。消费方通过 `capability(kind)` 解析确切 kind，不再切换一个进程级后端。网关把 `host.pickDirectory` 映射到 native，把 `host.listDirectory`／`host.createDirectory` 映射到 browse。自动组合始终挂载 browse，并在 Host 可展示时加入 native；client 只为直接回环页面选择 native，已认证或其他 remote 页面选择 browse（见[请求 access 决策](../../.agents/notes/implemented/architecture/2026-08-15-authenticated-web-access.md)）。
+
 <!-- BEGIN GENERATED cordis-surface (gen-cordis-catalog.ts) — do not edit between markers -->
 
 <a id="cordis-surface"></a>
@@ -133,18 +159,32 @@ interface Workspace {
 
 Generated from source by `scripts/gen-cordis-catalog.ts` (verified fresh by `pnpm run verify-cordis-catalog` in doc-sync; regenerate with `pnpm run gen-cordis-catalog`) — this section is byte-identical in both language sides of the page. Signature blocks use a `ts cordis-catalog` fence and keep the original source JSDoc; dispatch modes are defined in the [primer](../cordis-primer.md#dispatch-modes), and the framework-inherited `ctx` API lives in [cordis-api/inherited.md](../cordis-api/inherited.md).
 
-<a id="ctxdirectorypicker--directorypicker-abstract-seam"></a>
+<a id="ctxdirectorypicker--directorypicker"></a>
 
-### `ctx.directoryPicker` — `DirectoryPicker` (abstract seam)
+### `ctx.directoryPicker` — `DirectoryPicker`
 
-Abstract directory-picking service. Subclass, implement `capability()`, and load the subclass as a plugin — it registers as `ctx.directoryPicker` (one implementation per context; loading a second throws, cordis' standard duplicate-service behavior). The capability object must be stable for the service lifetime: consumers may capture it across calls.
+Directory-picking capability registry. Providers contribute one stable capability object per kind and own the returned disposer through an effect.
 
 ```ts cordis-catalog
 /**
- * The backend's interaction capability.
- * @returns the discriminated capability consumers switch on.
+ * Register one interaction kind. A duplicate kind is a composition error.
+ * @param capability - stable provider capability.
+ * @returns disposer removing exactly this registration.
  */
-abstract capability(): DirectoryPickerCapability
+register(capability: DirectoryPickerCapability): () => void
+
+/**
+ * Resolve one interaction kind.
+ * @param kind - requested capability discriminator.
+ * @returns the stable capability, or undefined when no provider registered it.
+ */
+capability<K extends DirectoryPickerCapabilityKind>(kind: K): DirectoryPickerCapabilities[K] | undefined
+
+/**
+ * List the currently registered kinds for diagnostics.
+ * @returns kinds in lexical order; registration order carries no semantics.
+ */
+kinds(): DirectoryPickerCapabilityKind[]
 ```
 
 Source: [`packages/host/directory-picker/src/index.ts:131`](../../packages/host/directory-picker/src/index.ts)

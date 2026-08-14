@@ -43,8 +43,8 @@ export interface AgentPresetSectionInjected {
   setCopyName: (name: string) => void
   /** Submit the copy. */
   confirmCopy: () => Promise<void>
-  /** Open one preset's directory, or reveal its path where there is no desktop. */
-  openLocation: (id: string) => Promise<void>
+  /** Open one preset's directory, or reveal its path; absent off local access. */
+  openLocation?: (id: string) => Promise<void>
   /**
    * Stage the self-referential preset and start a new session on it — the
    * guided way to author a preset, beside copying. Absent when the surface
@@ -308,17 +308,19 @@ export function AgentPresetSection(props: AgentPresetSectionProps): ReactNode {
                             </button>
                           )
                           : null
-                        : (
-                          <button
-                            type="button"
-                            className={css.iconButton}
-                            data-tip={state.hasDocument ? t('openLocation') : t('showLocation')}
-                            aria-label={`${state.hasDocument ? t('openLocation') : t('showLocation')}: ${text.name}`}
-                            onClick={() => { void props.openLocation(row.id) }}
-                          >
-                            <IconFolderOpenOutline16 />
-                          </button>
-                        )}
+                        : props.openLocation === undefined
+                          ? null
+                          : (
+                            <button
+                              type="button"
+                              className={css.iconButton}
+                              data-tip={state.hasDocument ? t('openLocation') : t('showLocation')}
+                              aria-label={`${state.hasDocument ? t('openLocation') : t('showLocation')}: ${text.name}`}
+                              onClick={() => { void props.openLocation?.(row.id) }}
+                            >
+                              <IconFolderOpenOutline16 />
+                            </button>
+                          )}
                       <button
                         type="button"
                         className={css.iconButton}

@@ -1,6 +1,6 @@
 {
   "name": "@deepseek-ai/dsh-host-directory-picker-auto",
-  "description": "Adaptive chooser of the directory-picker seam: resolves the host situation at boot and mounts the native or browse backend for the DeepSeek Harness web GUI host",
+  "description": "Adaptive directory-picker composition: mounts browse and adds native when the Web GUI host can display it",
   "version": "0.1.0-rc.5",
   "publishConfig": {
     "access": "public"
@@ -38,7 +38,6 @@
     "@deepseek-ai/dsh-client-ui-directory-picker-native": "workspace:^",
     "@deepseek-ai/dsh-host-directory-picker-browse": "workspace:^",
     "@deepseek-ai/dsh-host-directory-picker-native": "workspace:^",
-    "@deepseek-ai/dsh-host-webserver": "workspace:^",
     "@deepseek-ai/dsh-invariants": "workspace:^"
   },
   "devDependencies": {

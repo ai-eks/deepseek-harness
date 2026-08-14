@@ -30,6 +30,8 @@ async function mount(): Promise<Bench> {
   const bench: Bench = { ctx, api, sinks: undefined, stopped: 0 }
   const handle: ConnectionHandle = {
     api,
+    access: 'local',
+    canManageHost: true,
     isLoopback: true,
     hostDescription: {
       getSnapshot: () => undefined,

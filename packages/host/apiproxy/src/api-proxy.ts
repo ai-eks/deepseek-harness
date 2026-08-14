@@ -2939,12 +2939,12 @@ export function createApiProxy(ctx: Context, defaults: ApiProxyDefaults): ApiPro
       },
 
       async pickDirectory(request, signal) {
-        const capability = ctx.directoryPicker.capability()
-        if (capability.kind !== 'native') {
+        const capability = ctx.directoryPicker.capability('native')
+        if (capability === undefined) {
           return err(request, {
             code: 'directory-picker-unavailable',
-            message: `host.pickDirectory needs the native capability; the composed picker serves "${capability.kind}"`,
-            details: { capability: capability.kind },
+            message: `host.pickDirectory needs the native capability; registered capabilities: ${ctx.directoryPicker.kinds().join(', ') || 'none'}`,
+            details: { capability: 'native' },
           })
         }
         try {
@@ -2967,12 +2967,12 @@ export function createApiProxy(ctx: Context, defaults: ApiProxyDefaults): ApiPro
       },
 
       async listDirectory(request, signal) {
-        const capability = ctx.directoryPicker.capability()
-        if (capability.kind !== 'browse') {
+        const capability = ctx.directoryPicker.capability('browse')
+        if (capability === undefined) {
           return err(request, {
             code: 'directory-picker-unavailable',
-            message: `host.listDirectory needs the browse capability; the composed picker serves "${capability.kind}"`,
-            details: { capability: capability.kind },
+            message: `host.listDirectory needs the browse capability; registered capabilities: ${ctx.directoryPicker.kinds().join(', ') || 'none'}`,
+            details: { capability: 'browse' },
           })
         }
         try {
@@ -2990,12 +2990,12 @@ export function createApiProxy(ctx: Context, defaults: ApiProxyDefaults): ApiPro
       },
 
       async createDirectory(request) {
-        const capability = ctx.directoryPicker.capability()
-        if (capability.kind !== 'browse') {
+        const capability = ctx.directoryPicker.capability('browse')
+        if (capability === undefined) {
           return err(request, {
             code: 'directory-picker-unavailable',
-            message: `host.createDirectory needs the browse capability; the composed picker serves "${capability.kind}"`,
-            details: { capability: capability.kind },
+            message: `host.createDirectory needs the browse capability; registered capabilities: ${ctx.directoryPicker.kinds().join(', ') || 'none'}`,
+            details: { capability: 'browse' },
           })
         }
         try {

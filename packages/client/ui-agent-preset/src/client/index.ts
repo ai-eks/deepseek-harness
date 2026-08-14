@@ -53,7 +53,8 @@ export const inject = ['slots', 'locale', 'connection', 'remote']
  * @param ctx - the browser plugin context.
  */
 export function apply(ctx: ClientContext): void {
-  const { api } = ctx.get('connection') as ConnectionHandle
+  const connection = ctx.get('connection') as ConnectionHandle
+  const { api } = connection
   const controller = new AgentPresetSettingsController(api)
   // One roster, four surfaces. The chip is registered in a later scope, so it
   // subscribes here rather than being reached from this one.
@@ -61,7 +62,7 @@ export function apply(ctx: ClientContext): void {
   const section = new AgentPresetSectionController(api, () => {
     void controller.load()
     for (const read of rosterReaders) read()
-  })
+  }, connection.isLoopback)
 
   ctx.effect(() => ctx.locale.register('settings.agentPreset', { zh, en }), 'ui-agent-preset: settings row dictionaries')
 
@@ -197,7 +198,7 @@ export function apply(ctx: ClientContext): void {
     setCopyId: (id: string) => { section.setCopyId(id) },
     setCopyName: (name: string) => { section.setCopyName(name) },
     confirmCopy: () => section.confirmCopy(),
-    openLocation: (id: string) => section.openLocation(id),
+    ...connection.isLoopback ? { openLocation: (id: string) => section.openLocation(id) } : {},
     ...creatorDraft === undefined ? {} : { startCreatorDraft: creatorDraft },
     confirmDelete: (id: string | null) => { section.confirmDelete(id) },
     remove: () => section.remove(),

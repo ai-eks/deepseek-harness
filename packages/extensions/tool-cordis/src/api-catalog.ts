@@ -527,14 +527,26 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
   },
   {
     key: 'directoryPicker',
-    summary: 'Abstract directory-picking service.',
-    description: 'Abstract directory-picking service. Subclass, implement `capability()`, and load the subclass as a plugin — it registers as `ctx.directoryPicker` (one implementation per context; loading a second throws, cordis\' standard duplicate-service behavior). The capability object must be stable for the service lifetime: consumers may capture it across calls.',
+    summary: 'Directory-picking capability registry.',
+    description: 'Directory-picking capability registry. Providers contribute one stable capability object per kind and own the returned disposer through an effect.',
     methods: [
       {
-        signature: 'abstract capability(): DirectoryPickerCapability',
-        description: 'The backend\'s interaction capability.',
+        signature: 'register(capability: DirectoryPickerCapability): () => void',
+        description: 'Register one interaction kind. A duplicate kind is a composition error.',
+        parameters: [{ name: 'capability', description: 'stable provider capability.' }],
+        returns: 'disposer removing exactly this registration.',
+      },
+      {
+        signature: 'capability<K extends DirectoryPickerCapabilityKind>(kind: K): DirectoryPickerCapabilities[K] | undefined',
+        description: 'Resolve one interaction kind.',
+        parameters: [{ name: 'kind', description: 'requested capability discriminator.' }],
+        returns: 'the stable capability, or undefined when no provider registered it.',
+      },
+      {
+        signature: 'kinds(): DirectoryPickerCapabilityKind[]',
+        description: 'List the currently registered kinds for diagnostics.',
         parameters: [],
-        returns: 'the discriminated capability consumers switch on.',
+        returns: 'kinds in lexical order; registration order carries no semantics.',
       },
     ],
   },
@@ -2055,6 +2067,25 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
     ],
   },
   {
+    key: 'webAccess',
+    summary: 'Web request access service.',
+    description: 'Web request access service. The global guard is always installed; without an authenticator it preserves the existing local/remote serving behavior.',
+    methods: [
+      {
+        signature: 'registerAuthenticator(authenticator: WebAccessAuthenticator): () => void',
+        description: 'Register the one remote-request authenticator. A second provider is a composition error because two independent login sessions cannot decide one request identity coherently.',
+        parameters: [{ name: 'authenticator', description: 'provider handling every non-loopback request.' }],
+        returns: 'disposer removing the provider.',
+      },
+      {
+        signature: 'level(request: IncomingMessage): WebAccessLevel',
+        description: 'Access level granted to a request. Route consumers call this only after the global guard; direct-handler tests fall back to base classification.',
+        parameters: [{ name: 'request', description: 'original node:http request.' }],
+        returns: 'the server-authored access level.',
+      },
+    ],
+  },
+  {
     key: 'webServer',
     summary: 'The browser HTTP carrier service.',
     description: 'The browser HTTP carrier service. Activation listens immediately. Route registration order does not affect requests because configured named routes must be distinct, and the fallback handler answers anything not yet claimed during startup with 404 until its owner registers. A listen failure rejects initialization, and the boot process reports the failed fiber.',
@@ -2072,21 +2103,27 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
         returns: 'the disposer removing the route.',
       },
       {
+        signature: 'registerGuard(guard: WebRequestGuard): () => void',
+        description: 'Claim the global request-guard seat. The guard runs before route matching for every HTTP request and upgrade, including future plugin routes.',
+        parameters: [{ name: 'guard', description: 'admission logic for both carriers.' }],
+        returns: 'the disposer releasing the seat.',
+      },
+      {
         signature: 'registerFallback(handler: WebRoute[\'handler\']): () => void',
         description: 'Claim the fallback seat: the handler answering every request no named route matches (the SPA dist server in the shipped Web composition). One owner only — a second registration throws, because two fallbacks cannot compose.',
         parameters: [{ name: 'handler', description: 'owns the full response lifecycle of unmatched requests.' }],
         returns: 'the disposer releasing the seat.',
       },
       {
-        signature: 'tapIndex(transform: (html: string) => string): () => void',
+        signature: 'tapIndex(transform: (html: string, req: IncomingMessage) => string): () => void',
         description: 'Register an index.html transform, applied by the fallback owner to every index response (applyIndexTaps) in registration order.',
         parameters: [{ name: 'transform', description: 'pure html-to-html function.' }],
         returns: 'the disposer removing the transform.',
       },
       {
-        signature: 'applyIndexTaps(html: string): string',
+        signature: 'applyIndexTaps(html: string, req: IncomingMessage): string',
         description: 'Run an index.html body through the registered taps in registration order — called by the fallback owner on every index response it renders.',
-        parameters: [{ name: 'html', description: 'the raw index.html body.' }],
+        parameters: [{ name: 'html', description: 'the raw index.html body.' }, { name: 'req', description: 'request receiving this index render.' }],
         returns: 'the transformed body.',
       },
     ],
@@ -2940,6 +2977,10 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   {
     name: 'DirectoryPickerCapability',
     declaration: 'export type DirectoryPickerCapability = DirectoryPickerCapabilities[keyof DirectoryPickerCapabilities];',
+  },
+  {
+    name: 'DirectoryPickerCapabilityKind',
+    declaration: 'export type DirectoryPickerCapabilityKind = keyof DirectoryPickerCapabilities;',
   },
   {
     name: 'DirectoryPickerNativeCapability',
@@ -4530,6 +4571,18 @@ export const TYPE_API: readonly TypeApiEntry[] = [
     declaration: 'export interface UserQuestionProvider {\n    ask(request: AskUserQuestionRequest): Promise<AskUserQuestionAnswer>;\n}',
   },
   {
+    name: 'WebAccessAuthenticator',
+    declaration: 'export interface WebAccessAuthenticator {\n    authorize(request: IncomingMessage): WebAccessDecision | Promise<WebAccessDecision>;\n}',
+  },
+  {
+    name: 'WebAccessDecision',
+    declaration: 'export type WebAccessDecision = {\n    kind: \'grant\';\n} | {\n    kind: \'respond\';\n    response: Response;\n};',
+  },
+  {
+    name: 'WebAccessLevel',
+    declaration: 'export type WebAccessLevel = \'local\' | \'authenticated\' | \'remote\';',
+  },
+  {
     name: 'WebBootEntry',
     declaration: 'export interface WebBootEntry {\n    id: string;\n    url: string;\n    rev: string;\n    inject?: string[];\n    immediately?: boolean;\n}',
   },
@@ -4556,6 +4609,10 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   {
     name: 'WebFetchResultView',
     declaration: 'export interface WebFetchResultView {\n    card: \'web\';\n    kind: \'fetch\';\n    title?: string;\n    url: string;\n    statusCode: number;\n    truncated: boolean;\n}',
+  },
+  {
+    name: 'WebRequestGuard',
+    declaration: 'export interface WebRequestGuard {\n    http(req: IncomingMessage, res: ServerResponse): boolean | Promise<boolean>;\n    upgrade(req: IncomingMessage, socket: Duplex): boolean | Promise<boolean>;\n}',
   },
   {
     name: 'WebResultView',

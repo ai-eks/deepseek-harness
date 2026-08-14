@@ -166,10 +166,9 @@ export interface AgentPresetSettingsState {
   status: 'idle' | 'loading' | 'ready' | 'saving' | 'unavailable' | 'error'
   error: string | null
   /**
-   * Whether this browser may persist the choice at all. `settings.describe` is
-   * loopback-only and reports a read-only provider as `writable: false`; the
-   * row then shows the current default and disables the control rather than
-   * offering a write the gateway will refuse.
+   * Whether this browser may persist the choice at all. Host-authorized pages
+   * may call `settings.describe`; a read-only provider reports
+   * `writable: false`, so the row disables a write the gateway would refuse.
    */
   writable: boolean
   currentValue: string

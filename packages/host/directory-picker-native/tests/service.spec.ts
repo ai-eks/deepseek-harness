@@ -2,20 +2,20 @@
 
 import { describe, expect, it } from 'vitest'
 import { Context } from '@deepseek-ai/cordis'
-import NativeDirectoryPicker from '../src/index.ts'
+import { DirectoryPicker } from '@deepseek-ai/dsh-host-directory-picker'
+import * as NativeDirectoryPicker from '../src/index.ts'
 
 describe('NativeDirectoryPicker', () => {
-  it('registers ctx.directoryPicker with a stable native capability and leaves with its fiber', async () => {
+  it('registers a stable native capability and removes it with its fiber', async () => {
     const ctx = new Context()
+    await ctx.plugin(DirectoryPicker).await()
     const fiber = ctx.plugin(NativeDirectoryPicker)
     await fiber.await()
-    const picker = ctx.get('directoryPicker')
-    expect(picker).toBeInstanceOf(NativeDirectoryPicker)
-    const capability = picker!.capability()
-    expect(capability.kind).toBe('native')
+    const picker = ctx.get('directoryPicker')!
+    const capability = picker.capability('native')!
     // Stability: consumers may capture the capability object across calls.
-    expect(picker!.capability()).toBe(capability)
+    expect(picker.capability('native')).toBe(capability)
     await fiber.dispose()
-    expect(ctx.get('directoryPicker')).toBeUndefined()
+    expect(picker.capability('native')).toBeUndefined()
   })
 })

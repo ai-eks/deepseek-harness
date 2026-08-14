@@ -1,8 +1,8 @@
 /**
  * @deepseek-ai/dsh-host-webserver — Web route-registration plugin: a node:http
- * server plus the `webServer` service (HTTP and upgrade route registries,
- * index transform taps, and the single fallback seat for everything no route
- * claims). Knows no harness concepts and serves no files; the composing
+ * server plus the `webServer` service (one global request guard, HTTP and
+ * upgrade route registries, index transform taps, and the single fallback
+ * seat for everything no route claims). Knows no harness concepts and serves no files; the composing
  * application's frontend plugin owns dist serving through the fallback hook.
  * Web shape only — Electron loads dist over file:// and carries fetch over an
  * IPC bridge. This package never prints: the URL line belongs to the shell.
@@ -41,6 +41,24 @@ export interface WebUpgradeRoute {
   handler: (req: IncomingMessage, socket: Duplex, head: Buffer) => void | Promise<void>
 }
 
+/** One global admission guard evaluated before every HTTP or upgrade route. */
+export interface WebRequestGuard {
+  /**
+   * Admit one HTTP request before route matching.
+   * @param req - incoming request.
+   * @param res - response owned by the guard when it returns false.
+   * @returns true to continue routing; false after answering the request.
+   */
+  http(req: IncomingMessage, res: ServerResponse): boolean | Promise<boolean>
+  /**
+   * Admit one upgrade before upgrade-route matching.
+   * @param req - incoming upgrade request.
+   * @param socket - socket owned by the guard when it returns false.
+   * @returns true to continue routing; false after rejecting the socket.
+   */
+  upgrade(req: IncomingMessage, socket: Duplex): boolean | Promise<boolean>
+}
+
 /** Gateway config: the listen address. */
 export interface Config {
   /** Listen host; the two supported values are loopback and all-interfaces. */
@@ -66,7 +84,8 @@ export class WebServer extends Service {
   private readonly prefixes = new Map<string, WebRoute>()
   private readonly upgrades = new Map<string, WebUpgradeRoute>()
   private readonly upgradedSockets = new Set<Duplex>()
-  private readonly indexTaps: ((html: string) => string)[] = []
+  private readonly indexTaps: ((html: string, req: IncomingMessage) => string)[] = []
+  private guard: WebRequestGuard | undefined
   private fallback: WebRoute['handler'] | undefined
   private server!: Server
   private listenedPort!: number
@@ -115,6 +134,22 @@ export class WebServer extends Service {
   }
 
   /**
+   * Claim the global request-guard seat. The guard runs before route matching
+   * for every HTTP request and upgrade, including future plugin routes.
+   * @param guard - admission logic for both carriers.
+   * @returns the disposer releasing the seat.
+   */
+  registerGuard(guard: WebRequestGuard): () => void {
+    if (this.guard !== undefined) {
+      throw new Error('webserver: request guard already registered')
+    }
+    this.guard = guard
+    return () => {
+      if (this.guard === guard) this.guard = undefined
+    }
+  }
+
+  /**
    * Claim the fallback seat: the handler answering every request no named
    * route matches (the SPA dist server in the shipped Web composition). One
    * owner only — a second registration throws, because two fallbacks cannot
@@ -136,7 +171,7 @@ export class WebServer extends Service {
    * @param transform - pure html-to-html function.
    * @returns the disposer removing the transform.
    */
-  tapIndex(transform: (html: string) => string): () => void {
+  tapIndex(transform: (html: string, req: IncomingMessage) => string): () => void {
     this.indexTaps.push(transform)
     return () => {
       const at = this.indexTaps.indexOf(transform)
@@ -147,6 +182,8 @@ export class WebServer extends Service {
   /** Listen; resolves once the socket is bound (rejection = FAILED fiber). */
   async [Service.init](): Promise<void> {
     const handle = async (req: IncomingMessage, res: ServerResponse): Promise<void> => {
+      const guard = this.guard
+      if (guard !== undefined && !await guard.http(req, res)) return
       /* v8 ignore next -- `?? '/'` arm: node:http always sets url on server
       requests; the field is only optional on the client-side IncomingMessage type */
       const rawPath = new URL(req.url ?? '/', 'http://x').pathname
@@ -178,7 +215,7 @@ export class WebServer extends Service {
         res.end()
       })
     })
-    this.server.on('upgrade', (req, socket, head) => {
+    const handleUpgrade = async (req: IncomingMessage, socket: Duplex, head: Buffer): Promise<void> => {
       const onError = (error: Error): void => {
         this.ctx.logger.warn(error)
         socket.destroy()
@@ -188,6 +225,8 @@ export class WebServer extends Service {
         socket.off('error', onError)
         this.upgradedSockets.delete(socket)
       })
+      const guard = this.guard
+      if (guard !== undefined && !await guard.upgrade(req, socket)) return
       let route: WebUpgradeRoute | undefined
       try {
         /* v8 ignore next -- node:http always sets url on server requests. */
@@ -202,15 +241,13 @@ export class WebServer extends Service {
         return
       }
       this.upgradedSockets.add(socket)
-      try {
-        Promise.resolve(route.handler(req, socket, head)).catch((error: unknown) => {
-          this.ctx.logger.warn(error instanceof Error ? error : new Error(String(error)))
-          socket.destroy()
-        })
-      } catch (error) {
+      await route.handler(req, socket, head)
+    }
+    this.server.on('upgrade', (req, socket, head) => {
+      handleUpgrade(req, socket, head).catch((error: unknown) => {
         this.ctx.logger.warn(error instanceof Error ? error : new Error(String(error)))
         socket.destroy()
-      }
+      })
     })
 
     await new Promise<void>((resolve, reject) => {
@@ -254,11 +291,12 @@ export class WebServer extends Service {
    * Run an index.html body through the registered taps in registration order
    * — called by the fallback owner on every index response it renders.
    * @param html - the raw index.html body.
+   * @param req - request receiving this index render.
    * @returns the transformed body.
    */
-  applyIndexTaps(html: string): string {
+  applyIndexTaps(html: string, req: IncomingMessage): string {
     let out = html
-    for (const transform of this.indexTaps) out = transform(out)
+    for (const transform of this.indexTaps) out = transform(out, req)
     return out
   }
 }

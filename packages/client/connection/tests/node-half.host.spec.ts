@@ -10,6 +10,7 @@ import type { ApiProxy } from '@deepseek-ai/dsh-host-apiproxy/api'
 import type { AttachmentStore } from '@deepseek-ai/dsh-attachment'
 import { RpcId, type ClientRequest } from '@deepseek-ai/dsh-host-apiproxy/api'
 import type { WebServer, WebRoute, WebUpgradeRoute } from '@deepseek-ai/dsh-host-webserver'
+import type { WebAccess } from '@deepseek-ai/dsh-host-web-access'
 import { API_PATH, apply, HOST_EVENTS_PATH, inject, MUX_EVENTS_PATH, type HostConnectionHandle } from '../src/index.ts'
 
 /** Structural webServer fake recording both route registries. */
@@ -31,6 +32,17 @@ function fakeHttpServer(
     },
     tapIndex: () => () => {},
     port: 0,
+  }
+}
+
+/** Access result already established by the global guard before these route handlers run. */
+function fakeWebAccess(): Pick<WebAccess, 'level'> {
+  return {
+    level(request) {
+      if (request.headers['x-test-web-access'] === 'authenticated') return 'authenticated'
+      const host = request.headers.host ?? ''
+      return host.startsWith('127.') || host.startsWith('localhost') ? 'local' : 'remote'
+    },
   }
 }
 
@@ -83,6 +95,7 @@ async function mounted(config?: { trustedHosts?: string[] }): Promise<{
   const routes: WebRoute[] = []
   const upgrades: WebUpgradeRoute[] = []
   ctx.provide('webServer', fakeHttpServer(routes, upgrades) as WebServer)
+  ctx.provide('webAccess', fakeWebAccess() as WebAccess)
   ctx.provide('apiProxy', {} as unknown as ApiProxy)
   const fiber = ctx.plugin({ inject: [...inject], apply }, config)
   await fiber.await()
@@ -94,6 +107,7 @@ describe('connection node half', () => {
     const ctx = new Context()
     const routes: WebRoute[] = []
     ctx.provide('webServer', fakeHttpServer(routes, []) as WebServer)
+    ctx.provide('webAccess', fakeWebAccess() as WebAccess)
     ctx.provide('attachments', {
       imageLimits: { maxMessageImageBytes: 20 * 1024 * 1024 },
     } as AttachmentStore)
@@ -108,6 +122,7 @@ describe('connection node half', () => {
     const upgrades: WebUpgradeRoute[] = []
     const ctx = new Context()
     ctx.provide('webServer', fakeHttpServer(routes, upgrades) as WebServer)
+    ctx.provide('webAccess', fakeWebAccess() as WebAccess)
     ctx.provide('apiProxy', {} as unknown as ApiProxy)
     const fiber = ctx.plugin({ inject: [...inject], apply }, { trustedHosts: ['harness.internal/path'] })
     await expect(fiber).rejects.toThrow(/not a bare host\[:port\] authority/)
@@ -161,13 +176,13 @@ describe('connection node half', () => {
     await dispose()
   })
 
-  it('pins privileged methods to loopback even for a declared trusted authority', async () => {
+  it('requires Host-authorized access for privileged methods even on a declared trusted authority', async () => {
     const { routes, dispose } = await mounted({ trustedHosts: ['harness.example'] })
-    // The privileged set: native dialogs plus the whole settings/credential
-    // configuration plane, reads included, plus the one method that makes the
-    // host fetch a caller-chosen URL. The same declared authority reaches
-    // ordinary reads (carrier-level 404 from the empty proxy proves the fence
-    // passed), but each privileged method stays loopback-only and 403s.
+    // The protected set: native desktop methods plus the whole
+    // settings/credential configuration plane, reads included, and the one
+    // method that makes the host fetch a caller-chosen URL. The same declared
+    // authority reaches ordinary reads (carrier-level 404 from the empty proxy
+    // proves the fence passed), but each protected method 403s without auth.
     for (const method of [
       'host.pickDirectory', 'host.openPath',
       'settings.describe', 'settings.openDocument', 'settings.update', 'settings.replace', 'settings.mutate',
@@ -189,6 +204,26 @@ describe('connection node half', () => {
     const read = fakeResponse()
     await routes[0]!.handler(fakeRequest({ host: 'harness.example' }), read.response)
     expect(read.state.status).not.toBe(403)
+    // The global guard's non-forgeable grant upgrades this same public
+    // authority for Host configuration without making it loopback.
+    const authenticated = fakeResponse()
+    await routes[0]!.handler(fakeRequest({
+      host: 'harness.example',
+      'x-test-web-access': 'authenticated',
+    }, `${API_PATH}/settings.describe`), authenticated.response)
+    expect(authenticated.state.status).not.toBe(403)
+    // Authentication grants the Host configuration plane, but it does not
+    // turn a public page into a direct local desktop.
+    for (const method of [
+      'host.pickDirectory', 'host.openPath', 'settings.openDocument', 'agentPreset.openDocument',
+    ]) {
+      const localOnly = fakeResponse()
+      await routes[0]!.handler(fakeRequest({
+        host: 'harness.example',
+        'x-test-web-access': 'authenticated',
+      }, `${API_PATH}/${method}`), localOnly.response)
+      expect(localOnly.state).toMatchObject({ status: 403, body: 'forbidden' })
+    }
     await dispose()
   })
 
@@ -217,6 +252,7 @@ describe('connection node half', () => {
     const ctx = new Context()
     const routes: WebRoute[] = []
     ctx.provide('webServer', fakeHttpServer(routes, []) as WebServer)
+    ctx.provide('webAccess', fakeWebAccess() as WebAccess)
     const fiber = ctx.plugin({ inject: [...inject], apply })
     await fiber.await()
     expect(routes).toHaveLength(1)
@@ -263,6 +299,7 @@ describe('connection node half', () => {
     const ctx = new Context()
     const routes: WebRoute[] = []
     ctx.provide('webServer', fakeHttpServer(routes, []) as WebServer)
+    ctx.provide('webAccess', fakeWebAccess() as WebAccess)
     ctx.provide('apiProxy', {} as unknown as ApiProxy)
     const fiber = ctx.plugin({ inject: [...inject], apply }, { trustedHosts: ['harness.example'] })
     await fiber.await()
@@ -341,6 +378,7 @@ describe('connection node half', () => {
     const ctx = new Context()
     const routes: WebRoute[] = []
     ctx.provide('webServer', fakeHttpServer(routes, []) as WebServer)
+    ctx.provide('webAccess', fakeWebAccess() as WebAccess)
     const fiber = ctx.plugin({ inject: [...inject], apply }, { trustedHosts: ['harness.example'] })
     await fiber.await()
     const connection = ctx.get('connection') as HostConnectionHandle

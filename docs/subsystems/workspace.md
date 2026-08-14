@@ -2,9 +2,9 @@
 
 English | [中文](workspace.zh.md)
 
-A workspace is the persistent record of a directory the user works in: a stable id over a canonical path, a display title, and the ordered account of sessions that belong to it. The subsystem is one package ([dsh-workspace](../../packages/workspace/workspace), `ctx.workspaceRegistry`) — an optional host-side capability, not part of the agent-loop spine, and invisible to models (no tools, no prompt text, no session events). It stores its records through the [storage domain form](storage.md) and validates session membership against [`SessionHeader.cwd`](persistence.md#sessionheader--metadata-beside-the-log), so `storageDomain` and `sessionPersistence` are mandatory startup dependencies: an unavailable persistence peer leaves the plugin pending rather than being mistaken for an empty history. Design record: [domain KV storage Agent Note](../../.agents/notes/proposed/architecture/2026-07-24-domain-kv-storage-and-workspace.md); bootstrap and GUI ordering: [Workspace UI product-flow Agent Note](../../.agents/notes/implemented/feature/2026-07-25-workspace-ui-product-flow.md).
+A workspace is the persistent record of a directory the user works in: a stable id over a canonical path, a display title, and the ordered account of sessions that belong to it. [dsh-workspace](../../packages/workspace/workspace) provides the optional Host registry `ctx.workspaceRegistry`; it is outside the agent-loop spine and invisible to models (no tools, prompt text, or session events). It stores records through the [storage domain form](storage.md) and validates membership against [`SessionHeader.cwd`](persistence.md#sessionheader--metadata-beside-the-log), so `storageDomain` and `sessionPersistence` are mandatory startup dependencies. This page also owns the Host directory-picker seam because its output feeds workspace creation. Design records: [domain KV storage](../../.agents/notes/proposed/architecture/2026-07-24-domain-kv-storage-and-workspace.md), [Workspace UI flow](../../.agents/notes/implemented/feature/2026-07-25-workspace-ui-product-flow.md), and [directory-picker capability](../../.agents/notes/implemented/architecture/2026-07-28-directory-picker-capability-seam.md).
 
-Source: [`packages/workspace/workspace/src/types.ts`](../../packages/workspace/workspace/src/types.ts)
+Sources: [`packages/workspace/workspace/src/types.ts`](../../packages/workspace/workspace/src/types.ts), [`packages/host/directory-picker/src/index.ts`](../../packages/host/directory-picker/src/index.ts)
 
 ## Identity
 
@@ -125,6 +125,32 @@ Sessions get their cwd at create time from whoever creates them, not from this r
 
 [dsh-host-apiproxy](../../packages/host/apiproxy) is the product consumer: it serves workspace CRUD to GUI clients over `ctx.workspaceRegistry` and performs the create-session-then-attach flow above. [dsh-agent-instructions](../../packages/context/agent-instructions) is **not** a consumer despite the name: it discovers AGENTS.md-style instruction files under an agent's own cwd and never touches `ctx.workspaceRegistry` — the shared word refers to the user's working directory, not to this registry's entities.
 
+## Directory-picker capability registry
+
+```ts type-equiv
+/**
+ * Merge-extensible registry of interaction shapes keyed by capability kind: a
+ * new backend declaration-merges its shape here (the entry's `kind` literal
+ * must equal its key) instead of editing this package.
+ */
+interface DirectoryPickerCapabilities {
+  native: DirectoryPickerNativeCapability
+  browse: DirectoryPickerBrowseCapability
+}
+```
+
+```ts type-equiv
+/** Union of interaction shapes a backend can provide, derived from the merge-extensible {@link DirectoryPickerCapabilities} map. */
+type DirectoryPickerCapability = DirectoryPickerCapabilities[keyof DirectoryPickerCapabilities]
+```
+
+```ts type-equiv
+/** Registered capability discriminator. */
+type DirectoryPickerCapabilityKind = keyof DirectoryPickerCapabilities
+```
+
+`DirectoryPicker` (`ctx.directoryPicker`) stores one stable capability per kind. Providers own the disposer returned by `register(capability)`; duplicate ownership of one kind is a composition error, while `native` and `browse` coexist. Consumers resolve the exact kind with `capability(kind)` instead of switching one process-wide backend. The gateway maps `host.pickDirectory` to native and `host.listDirectory`/`host.createDirectory` to browse. The automatic composition always mounts browse and adds native when the Host can display it; the client chooses native only for a direct-loopback page and browse for authenticated or other remote pages ([request access decision](../../.agents/notes/implemented/architecture/2026-08-15-authenticated-web-access.md)).
+
 <!-- BEGIN GENERATED cordis-surface (gen-cordis-catalog.ts) — do not edit between markers -->
 
 <a id="cordis-surface"></a>
@@ -133,18 +159,32 @@ Sessions get their cwd at create time from whoever creates them, not from this r
 
 Generated from source by `scripts/gen-cordis-catalog.ts` (verified fresh by `pnpm run verify-cordis-catalog` in doc-sync; regenerate with `pnpm run gen-cordis-catalog`) — this section is byte-identical in both language sides of the page. Signature blocks use a `ts cordis-catalog` fence and keep the original source JSDoc; dispatch modes are defined in the [primer](../cordis-primer.md#dispatch-modes), and the framework-inherited `ctx` API lives in [cordis-api/inherited.md](../cordis-api/inherited.md).
 
-<a id="ctxdirectorypicker--directorypicker-abstract-seam"></a>
+<a id="ctxdirectorypicker--directorypicker"></a>
 
-### `ctx.directoryPicker` — `DirectoryPicker` (abstract seam)
+### `ctx.directoryPicker` — `DirectoryPicker`
 
-Abstract directory-picking service. Subclass, implement `capability()`, and load the subclass as a plugin — it registers as `ctx.directoryPicker` (one implementation per context; loading a second throws, cordis' standard duplicate-service behavior). The capability object must be stable for the service lifetime: consumers may capture it across calls.
+Directory-picking capability registry. Providers contribute one stable capability object per kind and own the returned disposer through an effect.
 
 ```ts cordis-catalog
 /**
- * The backend's interaction capability.
- * @returns the discriminated capability consumers switch on.
+ * Register one interaction kind. A duplicate kind is a composition error.
+ * @param capability - stable provider capability.
+ * @returns disposer removing exactly this registration.
  */
-abstract capability(): DirectoryPickerCapability
+register(capability: DirectoryPickerCapability): () => void
+
+/**
+ * Resolve one interaction kind.
+ * @param kind - requested capability discriminator.
+ * @returns the stable capability, or undefined when no provider registered it.
+ */
+capability<K extends DirectoryPickerCapabilityKind>(kind: K): DirectoryPickerCapabilities[K] | undefined
+
+/**
+ * List the currently registered kinds for diagnostics.
+ * @returns kinds in lexical order; registration order carries no semantics.
+ */
+kinds(): DirectoryPickerCapabilityKind[]
 ```
 
 Source: [`packages/host/directory-picker/src/index.ts:131`](../../packages/host/directory-picker/src/index.ts)

@@ -24,6 +24,9 @@
       "path": "../runtime"
     },
     {
+      "path": "../ui-directory-picker"
+    },
+    {
       "path": "../ui-workspace"
     }
   ]

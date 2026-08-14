@@ -4,6 +4,8 @@ import z from '@deepseek-ai/schemastery'
 import type {} from '@deepseek-ai/dsh-attachment'
 // Activates the webServer Context merge used below.
 import type { WebRoute, WebUpgradeRoute } from '@deepseek-ai/dsh-host-webserver'
+import type {} from '@deepseek-ai/dsh-host-web-access'
+import type { WebAccessLevel } from '@deepseek-ai/dsh-host-web-access/types'
 import { toFetchHandler } from '@deepseek-ai/dsh-host-apiproxy'
 import { API_PATH, HOST_EVENTS_PATH, MUX_EVENTS_PATH } from './api-path.ts'
 import { bridge, DEFAULT_MAX_REQUEST_BODY_BYTES } from './http-bridge.ts'
@@ -44,17 +46,15 @@ function assertImageBodyCapacity(ctx: Context, maxRequestBodyBytes: number): voi
 }
 
 /** Services required before providing Connection; API Proxy is an optional `/api` fallback. */
-export const inject = ['webServer']
+export const inject = ['webServer', 'webAccess']
 
 /** Plugin config: the deployment's non-loopback serving authorities. */
 export interface ConnectionConfig {
   /**
-   * Authorities this deployment serves beyond loopback: exact `host:port`, or
-   * port-less `host` matching any port. The /api trust fence refuses any
-   * request whose Host is neither loopback nor listed here, so a
-   * non-loopback (`0.0.0.0`) deployment must declare the names it is reached
-   * by (the dsh CLI derives the machine's LAN IP literals itself). An entry
-   * that is not a bare, canonical authority fails the plugin load.
+   * Authorities an unauthenticated deployment serves beyond loopback: exact
+   * `host:port`, or port-less `host` matching any port. An authenticator's
+   * exact-request grant also admits that request's public Host. The dsh CLI
+   * derives LAN IP literals itself. A non-canonical entry fails plugin load.
    */
   trustedHosts?: string[]
   /** Maximum buffered JSON body for every `/api` request. */
@@ -67,16 +67,16 @@ export const Config: z<ConnectionConfig> = z.object({
 })
 
 /**
- * Methods gated to loopback even on a trusted-host deployment. Native dialogs
- * act on the host machine; the settings and credential domains mutate the
- * user's configuration and secret store, and READING them is equally
+ * Native desktop methods remain direct-loopback only. Other methods below are
+ * gated to Host-authorized pages even on a trusted-host deployment. The
+ * settings and credential domains mutate the user's configuration and secret store, and READING them is equally
  * privileged — `settings.describe` returns every exposed namespace's
  * configuration and `credentials.describe` reports whether an arbitrary
  * environment-variable name is configured and where from, which is
- * reconnaissance no anonymous caller should have. `trustedHosts` is a
- * DNS-rebinding fence, explicitly not authentication, so the whole
- * configuration plane stays loopback-same-origin until a real authentication
- * layer exists. `llm.discoverModels` belongs to that plane on both counts: it
+ * reconnaissance no anonymous caller should have. `trustedHosts` remains a
+ * DNS-rebinding fence, not authentication; a remote page reaches this set
+ * only when the global Web access guard granted `authenticated` to its exact
+ * request. `llm.discoverModels` belongs to that plane on both counts: it
  * carries a draft credential, and it makes the HOST issue a GET to a URL the
  * caller chose and reports back the status or the parsed body — an anonymous
  * LAN caller would have a probe for whatever the host can reach and the
@@ -86,12 +86,19 @@ export const Config: z<ConnectionConfig> = z.object({
  * it carries provider ids, display names, and model lists — no endpoints,
  * keys, or key state — and a LAN client's model picker legitimately needs it.
  */
+const LOCAL_ONLY_METHODS = new Set([
+  'host.pickDirectory',
+  'host.openPath',
+  'settings.openDocument',
+  'agentPreset.openDocument',
+])
+
 const PRIVILEGED_METHODS = new Set([
   // A preset composition names the plugins a session runs, so reading one is
-  // reconnaissance; copy and remove rearrange what the deployment offers, and
-  // openDocument drives the host desktop — all more than the roster beside
-  // them. (Authoring is copy-only, so no method here accepts composition text
-  // or a path; the pin is about who may manage the roster at all.)
+  // reconnaissance; copy and remove rearrange what the deployment offers.
+  // openDocument is local-only above because it drives the Host desktop.
+  // Authoring is copy-only, so no method here accepts composition text or a
+  // path; this set decides who may manage the roster at all.
   //
   // CHOOSING one is not pinned, and `agentPreset.list` is not either. Picking a
   // preset looks like escalation — one of them mounts the toolset that edits the
@@ -103,12 +110,8 @@ const PRIVILEGED_METHODS = new Set([
   // process. Pinning the switch would be a fence beside an open gate.
   'agentPreset.read',
   'agentPreset.copy',
-  'agentPreset.openDocument',
   'agentPreset.remove',
-  'host.pickDirectory',
-  'host.openPath',
   'settings.describe',
-  'settings.openDocument',
   'settings.update',
   'settings.replace',
   'settings.mutate',
@@ -122,8 +125,8 @@ const PRIVILEGED_METHODS = new Set([
  * Mounts the API gateway under the browser transport prefix. Every request on
  * the prefix passes the browser-trust fence first (DNS-rebinding and
  * cross-site defense — [api-request-trust](./api-request-trust.ts));
- * privileged methods additionally pass it with an empty trust list, which
- * pins them to loopback.
+ * privileged methods additionally require `local` or `authenticated` Web
+ * access for the exact request.
  * @param ctx - Host plugin context.
  * @param config - resolved plugin config (schema defaults applied).
  */
@@ -136,15 +139,16 @@ export function apply(ctx: Context, config?: ConnectionConfig): void {
   for (const entry of trustedHosts) assertTrustedAuthority(entry)
   if (ctx.get('apiProxy') !== undefined) assertImageBodyCapacity(ctx, maxRequestBodyBytes)
   const connection = new HostConnectionService(ctx, trustedHosts)
-  const fetchHandler = connection.createSharedFetchHandler(API_PATH, {
-    async fetch(request) {
+  const fallback = (access: WebAccessLevel) => ({
+    async fetch(request: Request) {
       const pathname = new URL(request.url).pathname
       const method = pathname.startsWith(`${API_PATH}/`)
         ? pathname.slice(API_PATH.length + 1)
         : undefined
-      if (method !== undefined
-        && PRIVILEGED_METHODS.has(method)
-        && !isTrustedApiRequest(request, [])) {
+      if (method !== undefined && LOCAL_ONLY_METHODS.has(method) && access !== 'local') {
+        return new Response('forbidden', { status: 403 })
+      }
+      if (method !== undefined && PRIVILEGED_METHODS.has(method) && access === 'remote') {
         return new Response('forbidden', { status: 403 })
       }
       if (request.method === 'GET' && (pathname === MUX_EVENTS_PATH || pathname === HOST_EVENTS_PATH)) {
@@ -162,11 +166,13 @@ export function apply(ctx: Context, config?: ConnectionConfig): void {
     kind: 'prefix',
     path: API_PATH,
     handler: async (req, res) => {
-      if (!isTrustedApiRequest(req, trustedHosts)) {
+      const access = ctx.webAccess.level(req)
+      if (!isTrustedApiRequest(req, trustedHosts, access === 'authenticated')) {
         res.writeHead(403)
         res.end('forbidden')
         return
       }
+      const fetchHandler = connection.createSharedFetchHandler(API_PATH, fallback(access), access)
       await bridge(req, res, fetchHandler, maxRequestBodyBytes)
     },
   }
@@ -181,7 +187,8 @@ export function apply(ctx: Context, config?: ConnectionConfig): void {
       apiCtx.effect(() => apiCtx.webServer.registerUpgrade({
         path,
         handler: (req, socket, head) => {
-          if (!isTrustedApiRequest(req, trustedHosts)) {
+          const access = apiCtx.webAccess.level(req)
+          if (!isTrustedApiRequest(req, trustedHosts, access === 'authenticated')) {
             rejectWebSocketUpgrade(socket)
             return
           }

@@ -69,7 +69,7 @@ const ROSTER_MOVED = {
   },
 }
 
-async function bench() {
+async function bench(isLoopback = true) {
   const ctx = new Context()
   // The host's answer, mutable so a spec can move the default the way the
   // settings surface does and watch who re-reads it.
@@ -83,6 +83,9 @@ async function bench() {
   new TestRemote(ctx)
   const calls: string[] = []
   ctx.provide('connection', {
+    access: isLoopback ? 'local' : 'authenticated',
+    canManageHost: true,
+    isLoopback,
     api: {
       agentPresets: {
         list: () => { calls.push('list'); return Promise.resolve(ROSTER) },
@@ -206,6 +209,14 @@ describe('ui-agent-preset apply', () => {
     await vi.waitFor(() => { expect(slots.entries('settings.section')).toHaveLength(1) })
   })
 
+  it('withholds Host desktop location actions from an authenticated public page', async () => {
+    const { ctx, slots } = await bench(false)
+    declareRoot(slots)
+    await ctx.plugin({ inject: [...inject], apply }).await()
+    const section = (slots.entries('settings.section')[0]!.inject as unknown as () => AgentPresetSectionInjected)()
+    expect(section.openLocation).toBeUndefined()
+  })
+
   it('hands each surface its own store and actions', async () => {
     const { ctx, slots } = await bench()
     declareRoot(slots)
@@ -241,6 +252,7 @@ describe('ui-agent-preset apply', () => {
     await section.view('standard')
     section.closeView()
     section.confirmDelete('mine')
+    if (section.openLocation === undefined) throw new Error('local section must expose openLocation')
     await Promise.all([section.openLocation('mine'), section.remove()])
 
     // One controller behind every action: the copy the dialog named is the

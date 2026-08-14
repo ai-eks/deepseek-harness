@@ -8,20 +8,15 @@ import type { DirectoryPickerHostFacts } from '../src/resolve.ts'
 
 /** Baseline facts that resolve to `native`; each case overrides one signal (darwin never consults `linuxChooser`). */
 const attended: DirectoryPickerHostFacts = {
-  bindHost: '127.0.0.1',
   platform: 'darwin',
   env: {},
   linuxChooser: false,
 }
 
 describe('resolveDirectoryPickerBackend', () => {
-  it('resolves native for a loopback bind on a display platform', () => {
+  it('resolves native on a display platform', () => {
     expect(resolveDirectoryPickerBackend(attended)).toBe('native')
     expect(resolveDirectoryPickerBackend({ ...attended, platform: 'win32' })).toBe('native')
-  })
-
-  it('resolves browse for an all-interfaces bind regardless of other signals', () => {
-    expect(resolveDirectoryPickerBackend({ ...attended, bindHost: '0.0.0.0' })).toBe('browse')
   })
 
   it('resolves browse under an SSH launch (either env marker)', () => {

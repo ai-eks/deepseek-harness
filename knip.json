@@ -129,6 +129,15 @@
         "tests/**/*.{ts,tsx}"
       ]
     },
+    "packages/client/ui-directory-picker": {
+      "entry": [
+        "tests/**/*.spec.{ts,tsx}"
+      ],
+      "project": [
+        "src/**/*.{ts,tsx}",
+        "tests/**/*.{ts,tsx}"
+      ]
+    },
     "packages/client/runtime": {
       "entry": [
         "tests/**/*.spec.ts"

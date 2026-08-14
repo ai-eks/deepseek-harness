@@ -84,10 +84,14 @@
     - id: session-stats
       name: '@deepseek-ai/dsh-session-stats'
 
-    # Resolve bind host, SSH launch, and display once at boot, then mount the
-    # matching dual-face directory picker. Mount -native or -browse directly in
-    # an overlay to pin the interaction.
+    # Capability registry plus adaptive provider composition. Browse is always
+    # present; an attended Host also contributes native. The client
+    # chooses per page access, so local and authenticated-public pages can use
+    # different interactions in the same process.
     - id: directory-picker
+      name: '@deepseek-ai/dsh-host-directory-picker'
+
+    - id: directory-picker-auto
       name: '@deepseek-ai/dsh-host-directory-picker-auto'
 
     # Read-only projection of current Loader entries for trusted client RPCs.
@@ -118,6 +122,12 @@
       config:
         host: !!js ctx.webStartup.host ?? '127.0.0.1'
         port: !!js ctx.webStartup.port ?? 3080
+
+    # One global request identity for HTTP, WebSocket, API authorization, and
+    # client capability projection. Authentication plugins contribute through
+    # this service; without one, ordinary loopback/LAN behavior is unchanged.
+    - id: web-access
+      name: '@deepseek-ai/dsh-host-web-access'
 
     # Web glue owned by this bundle: resolves the built frontend dist (an
     # assembly fact of dsh-web-app, never user config), mounts the
@@ -155,7 +165,7 @@
     # webserver under /api; browser half is the fetch/SSE client.
     - id: connection
       name: '@deepseek-ai/dsh-client-connection'
-      inject: [webRuntime]
+      inject: [webRuntime, webAccess]
       config:
         # LAN literals derived from the active bind plus --trusted-host extras.
         # A deployment adding authorities keeps this expression and concatenates
@@ -167,6 +177,11 @@
 
     - id: client-runtime
       name: '@deepseek-ai/dsh-client-runtime'
+
+    # Owns both single directory-flow slots and selects among renderer
+    # providers using the request-specific connection access level.
+    - id: ui-directory-picker
+      name: '@deepseek-ai/dsh-client-ui-directory-picker'
 
     - id: cordis-client-runner
       name: '@deepseek-ai/dsh-cordis-client-runner'
