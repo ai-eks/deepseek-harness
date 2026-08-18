@@ -49,6 +49,17 @@ export interface HostDescriptionSource {
   subscribe(listener: () => void): () => void
 }
 
+/** Whether settings-backed client features may use the Host configuration document. */
+export type SettingsAccess = 'host' | 'memory'
+
+const SETTINGS_ACCESS_META_SELECTOR = 'meta[name="dsh-settings-access"]'
+
+/** Read the authenticated-intermediary hint embedded in the current page. */
+function hasHostSettingsAccessMarker(): boolean {
+  if (typeof document === 'undefined') return false
+  return document.querySelector(SETTINGS_ACCESS_META_SELECTOR)?.getAttribute('content') === 'host'
+}
+
 /** Required services (none — this is the wire root). */
 export const inject: string[] = []
 
@@ -62,6 +73,14 @@ export interface ConnectionHandle {
   readonly api: IApiClient
   /** Whether the current page authority is loopback; non-browser contexts default to true. */
   readonly isLoopback: boolean
+  /**
+   * Settings persistence available to this page. Loopback uses the Host;
+   * an authenticated intermediary may opt a remote page in by embedding
+   * `<meta name="dsh-settings-access" content="host">`. The marker only
+   * enables the client surface; the intermediary and Host still authorize
+   * every configuration request.
+   */
+  readonly settingsAccess: SettingsAccess
   /** Generation-scoped Host facts, including native path-open capability. */
   readonly hostDescription: HostDescriptionSource
   /** Generic logical RPC channels over the same Connection transport. */
@@ -83,6 +102,7 @@ export interface ConnectionHandle {
  */
 export function apply(ctx: Context): void {
   const pageLocation = typeof location === 'undefined' ? undefined : location
+  const isLoopback = pageLocation === undefined || isLoopbackHostname(pageLocation.hostname)
   const fixture = pageLocation !== undefined && new URLSearchParams(pageLocation.search).has('fixture')
   const fixtureClient = fixture ? new FixtureApiClient() : undefined
   const api: IApiClient = fixtureClient ?? new WebApiClient()
@@ -103,7 +123,8 @@ export function apply(ctx: Context): void {
   }
   const handle: ConnectionHandle = {
     api,
-    isLoopback: pageLocation === undefined || isLoopbackHostname(pageLocation.hostname),
+    isLoopback,
+    settingsAccess: isLoopback || hasHostSettingsAccessMarker() ? 'host' : 'memory',
     hostDescription: {
       getSnapshot: () => description,
       subscribe: (listener) => {

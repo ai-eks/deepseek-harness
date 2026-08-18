@@ -16,5 +16,5 @@
 
 ## 已知限制与暂缓事项
 
-- **远程浏览器没有持久化设置**：设置 RPC 仅限 loopback，因此在非 loopback 浏览器中绑定的 scope 以 `unavailable` 起步且从不跨线路，它支撑的每一行在那里都是无效的。
+- **未标记的远程浏览器没有持久化设置**：缺少已认证 `settingsAccess` 的非 loopback 页面会让每个 scope 以 `unavailable` 起步且从不跨线路。已认证中间层只有在另外对每项 settings 请求执法时，才可标记页面使用 Host 持久化。
 - **每次写入仅一个字段**：`set` 只发送单个 `set` op，因此需要同时改动两个字段的行没有事务可用，会发布两个 revision。

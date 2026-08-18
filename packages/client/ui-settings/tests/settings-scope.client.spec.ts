@@ -376,6 +376,7 @@ describe('SettingsScopeBinder.bind', () => {
     ctx.provide('connection', {
       api: { settings: { describe: describeCall } },
       isLoopback: true,
+      settingsAccess: 'host',
     } as never)
     let scope!: SettingsScope<UiTestSettings>
     new TestRemote(ctx)
@@ -408,6 +409,7 @@ describe('SettingsScopeBinder.bind', () => {
     ctx.provide('connection', {
       api: { settings: { describe: describeCall } },
       isLoopback: false,
+      settingsAccess: 'memory',
     } as never)
     let scope!: SettingsScope<UiTestSettings>
     new TestRemote(ctx)
@@ -422,5 +424,33 @@ describe('SettingsScopeBinder.bind', () => {
     expect(scope.getSnapshot()).toMatchObject({ status: 'unavailable', mode: 'memory', writable: false })
     await fiber.dispose()
     expect(describeCall).not.toHaveBeenCalled()
+  })
+
+  it('binds an authenticated remote browser to Host settings', async () => {
+    const describeCall = vi.fn().mockResolvedValue(described({ preference: 'dark' }, 4))
+    const ctx = new Context()
+    ctx.provide('connection', {
+      api: { settings: { describe: describeCall } },
+      isLoopback: false,
+      settingsAccess: 'host',
+    } as never)
+    let scope!: SettingsScope<UiTestSettings>
+    new TestRemote(ctx)
+    await ctx.plugin(SettingsScopeBinder).await()
+    const fiber = ctx.plugin({
+      inject: ['connection', 'remote', 'settingsScope'],
+      apply: (plugin: Context) => {
+        scope = plugin.settingsScope.bind<UiTestSettings>({ namespace: 'ui-test' })
+      },
+    })
+
+    await fiber.await()
+    await vi.waitFor(() => {
+      expect(scope.getSnapshot()).toMatchObject({
+        status: 'ready', mode: 'host', value: { preference: 'dark' }, revision: 4,
+      })
+    })
+    expect(describeCall).toHaveBeenCalledOnce()
+    await fiber.dispose()
   })
 })

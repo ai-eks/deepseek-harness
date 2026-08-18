@@ -12,6 +12,7 @@ import { WebApiClient } from '../src/client/web-api-client.ts'
 
 type Win = { location?: { hostname: string; search: string; origin?: string } }
 type WebSocketGlobal = { WebSocket?: typeof WebSocket }
+type DocumentGlobal = { document?: { querySelector(selector: string): { getAttribute(name: string): string | null } | null } }
 
 const originalWebSocket = globalThis.WebSocket
 const sockets: FakeWebSocket[] = []
@@ -49,6 +50,7 @@ class FakeWebSocket extends EventTarget {
 
 afterEach(() => {
   delete (globalThis as Win).location
+  delete (globalThis as DocumentGlobal).document
   sockets.length = 0
   if (originalWebSocket === undefined) delete (globalThis as WebSocketGlobal).WebSocket
   else globalThis.WebSocket = originalWebSocket
@@ -68,6 +70,7 @@ describe('connection client apply', () => {
     const handle = await mount()
     expect(handle.api).toBeInstanceOf(WebApiClient)
     expect(handle.isLoopback).toBe(true)
+    expect(handle.settingsAccess).toBe('host')
   })
 
   it('selects the fixture client under ?fixture (and with no location at all stays real)', async () => {
@@ -77,11 +80,28 @@ describe('connection client apply', () => {
     const handle = await mount()
     expect(handle.api).toBeInstanceOf(WebApiClient)
     expect(handle.isLoopback).toBe(true)
+    expect(handle.settingsAccess).toBe('host')
   })
 
   it('reports non-loopback page authority through the connection handle', async () => {
     ;(globalThis as Win).location = { hostname: '192.0.2.20', search: '' }
-    expect((await mount()).isLoopback).toBe(false)
+    const handle = await mount()
+    expect(handle.isLoopback).toBe(false)
+    expect(handle.settingsAccess).toBe('memory')
+  })
+
+  it('enables Host settings without claiming loopback when an authenticated intermediary marks the page', async () => {
+    ;(globalThis as Win).location = { hostname: 'public.example', search: '' }
+    ;(globalThis as DocumentGlobal).document = {
+      querySelector: selector => selector === 'meta[name="dsh-settings-access"]'
+        ? { getAttribute: name => name === 'content' ? 'host' : null }
+        : null,
+    }
+
+    const handle = await mount()
+
+    expect(handle.isLoopback).toBe(false)
+    expect(handle.settingsAccess).toBe('host')
   })
 
   it('start() hands out one loop, rejects a second consumer, and stop() aborts the streams', async () => {
